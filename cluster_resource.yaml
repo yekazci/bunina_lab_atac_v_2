@@ -1,0 +1,144 @@
+__default__:
+  nCPUs: "{threads}"         # Number of threads set dynamically per rule via the threads directive.
+  memory: 40000              # 40 GB RAM default — sufficient for most samtools and QC steps.
+  gres: "localtmp:50G"       # 50 GB local temp space per rule — mandatory on this HPC.
+                             # ATAC-seq BAM sorting and duplicate removal generate large temp files.
+                             # 10 GB (the RNA-seq default) is insufficient for ATAC-seq workloads.
+  maxTime: "12:00:00"        # 12 hours default wall-clock limit per rule job.
+  name: "{rule}.{wildcards}" # Dynamic job name shown in squeue: rule name + sample wildcard.
+  output: "snakemake_logs/{rule}.{wildcards}.out"  # Stdout log path per job.
+  error:  "snakemake_logs/{rule}.{wildcards}.err"  # Stderr log path per job.
+
+adapter_trim:
+  nCPUs: 8                   # 8 threads for Trimmomatic PE mode.
+  memory: 40000              # 40 GB — sufficient for trimming up to 50 million read pairs.
+  maxTime: "8:00:00"         # 8 hours — conservative upper bound for large samples.
+  gres: "localtmp:50G"       # 50 GB temp — Trimmomatic writes unpaired read files to disk.
+  output: "snakemake_logs/adapter_trim/{rule}.{wildcards.sample}.out"
+  error:  "snakemake_logs/adapter_trim/{rule}.{wildcards.sample}.err"
+
+fastqc:
+  nCPUs: 4                   # 4 threads — FastQC parallelises per-file, not within a file.
+  memory: 8000               # 8 GB — FastQC is lightweight; RAM is not the bottleneck.
+  gres: "localtmp:20G"       # 20 GB temp — FastQC writes unzip intermediates.
+  output: "snakemake_logs/fastqc/{rule}.{wildcards.sample}.out"
+  error:  "snakemake_logs/fastqc/{rule}.{wildcards.sample}.err"
+
+ALIGN:
+  nCPUs: 16                  # 16 threads — Bowtie2 scales well with thread count.
+  memory: 64000              # 64 GB — Bowtie2 loads the genome index into RAM.
+                             # GRCh38 no-alt index requires ~4 GB; 64 GB provides headroom.
+  maxTime: "16:00:00"        # 16 hours — large ATAC-seq libraries can take 8-12 hours.
+  gres: "localtmp:100G"      # 100 GB temp — Bowtie2 piped to samtools view writes large BAMs.
+  output: "snakemake_logs/ALIGN/{rule}.{wildcards.sample}.out"
+  error:  "snakemake_logs/ALIGN/{rule}.{wildcards.sample}.err"
+
+samtools_MAPQ_filter:
+  nCPUs: 4                   # 4 threads — samtools sort and view scale moderately.
+  memory: 20000              # 20 GB — samtools sort uses RAM proportional to thread count.
+  gres: "localtmp:100G"      # 100 GB temp — samtools sort writes merge temp files to localtmp.
+                             # Sorted BAM intermediates can be 2-3x the input BAM size.
+  output: "snakemake_logs/samtools_MAPQ_filter/{rule}.{wildcards.sample}.out"
+  error:  "snakemake_logs/samtools_MAPQ_filter/{rule}.{wildcards.sample}.err"
+
+samtools_remove_chrM:
+  nCPUs: 1                   # 1 thread — idxstats and xargs samtools view are sequential.
+  memory: 8000               # 8 GB — low memory operation.
+  gres: "localtmp:50G"       # 50 GB temp — output BAM written to localtmp before final move.
+  output: "snakemake_logs/samtools_remove_chrM/{rule}.{wildcards.sample}.out"
+  error:  "snakemake_logs/samtools_remove_chrM/{rule}.{wildcards.sample}.err"
+
+remove_duplicates:
+  nCPUs: 4                   # 4 threads — must match `threads: 4` in the rule, or SLURM would
+                             # allocate fewer CPUs than samtools actually spawns.
+                             # Raised from 1 on 2026-10-17: the rule no longer runs single-threaded
+                             # `rmdup`, it runs a piped sort -n | fixmate | sort | markdup chain.
+  memory: 20000              # 20 GB. MEASURED, not guessed: a single-sample validation run peaked at
+                             # 6.76 GB (sacct MaxRSS), and a per-stage measurement showed where it
+                             # goes — sort -n 3.46 GB, sort (coordinate) 3.43 GB, fixmate 0.01 GB,
+                             # markdup 0.01 GB. The two sorts run CONCURRENTLY in the pipe, so the
+                             # footprint is ~2 x threads x 768 MB (samtools sort default -m).
+                             #
+                             # It therefore does NOT scale with library size: markdup streams and
+                             # spills its mate buffer to disk rather than holding an in-memory hash.
+                             # 20 GB is ~3x headroom and held for a library with 8.1x more reads too.
+                             #
+                             # CAVEAT: memory is proportional to `threads`. If nCPUs/threads is
+                             # raised, raise this with it.
+  gres: "localtmp:50G"       # 50 GB temp — sort scratch goes to the output tree via -T, but the
+                             # allocation is kept as a safety margin.
+  output: "snakemake_logs/remove_duplicates/{rule}.{wildcards.sample}.out"
+  error:  "snakemake_logs/remove_duplicates/{rule}.{wildcards.sample}.err"
+
+adjust_RSS:
+  nCPUs: 1                   # 1 thread — awk and samtools view are sequential operations.
+  memory: 8000               # 8 GB — low memory operation.
+  gres: "localtmp:50G"       # 50 GB temp — shift-corrected BAM written before final output.
+  output: "snakemake_logs/adjust_RSS/{rule}.{wildcards.sample}.out"
+  error:  "snakemake_logs/adjust_RSS/{rule}.{wildcards.sample}.err"
+
+bigwig:
+  nCPUs: 4                   # 4 threads — bamCoverage parallelises bin computation.
+  memory: 20000              # 20 GB — bamCoverage loads BAM index and bins into RAM.
+  gres: "localtmp:50G"       # 50 GB temp — samtools sort writes temp merge files.
+  output: "snakemake_logs/bigwig/{rule}.{wildcards.sample}.out"
+  error:  "snakemake_logs/bigwig/{rule}.{wildcards.sample}.err"
+
+call_peaks_macs2:
+  nCPUs: 1                   # 1 thread — macs2 callpeak is single-threaded.
+  memory: 16000              # 16 GB — macs2 loads the full BAM into memory for peak calling.
+  gres: "localtmp:50G"       # 50 GB temp — macs2 writes intermediate model and bdg files.
+  output: "snakemake_logs/call_peaks_macs2/{rule}.{wildcards.sample}.out"
+  error:  "snakemake_logs/call_peaks_macs2/{rule}.{wildcards.sample}.err"
+
+consensus_peaks:
+  nCPUs: 1                   # 1 thread — bedtools merge and intersect are single-threaded.
+  memory: 8000               # 8 GB — operates on BED files, not BAMs; low memory.
+  gres: "localtmp:20G"       # 20 GB temp — BED merge intermediates are small.
+  name: "consensus_peaks"    # Fixed name — no sample wildcard; this rule runs once per cohort.
+  output: "snakemake_logs/consensus_peaks/{rule}.out"
+  error:  "snakemake_logs/consensus_peaks/{rule}.err"
+
+tss_enrichment:
+  nCPUs: 4                   # 4 threads — computeMatrix parallelises genomic bin scoring.
+  memory: 20000              # 20 GB — computeMatrix loads bigwig and TSS BED into RAM.
+  gres: "localtmp:50G"       # 50 GB temp — matrix file intermediates before compression.
+  output: "snakemake_logs/tss_enrichment/{rule}.{wildcards.sample}.out"
+  error:  "snakemake_logs/tss_enrichment/{rule}.{wildcards.sample}.err"
+
+fingerprint_plot:
+  nCPUs: 1                   # 1 thread — plotFingerprint is single-threaded.
+  memory: 8000               # 8 GB — operates on BAM index; low memory.
+  gres: "localtmp:20G"       # 20 GB temp — plot file intermediates are small.
+  output: "snakemake_logs/fingerprint_plot/{rule}.{wildcards.sample}.out"
+  error:  "snakemake_logs/fingerprint_plot/{rule}.{wildcards.sample}.err"
+
+fragment_length_distribution:
+  nCPUs: 4                   # 4 threads — bamPEFragmentSize parallelises bin counting.
+  memory: 8000               # 8 GB — reads BAM index and fragment lengths; low memory.
+  gres: "localtmp:20G"       # 20 GB temp — histogram intermediates are small.
+  output: "snakemake_logs/fragment_length_distribution/{rule}.{wildcards.sample}.out"
+  error:  "snakemake_logs/fragment_length_distribution/{rule}.{wildcards.sample}.err"
+
+frip_score:
+  nCPUs: 1                   # 1 thread — bedtools intersect and samtools view are sequential.
+  memory: 8000               # 8 GB — operates on BED and BAM index; low memory.
+  gres: "localtmp:20G"       # 20 GB temp — intersection intermediates are small.
+  output: "snakemake_logs/frip_score/{rule}.{wildcards.sample}.out"
+  error:  "snakemake_logs/frip_score/{rule}.{wildcards.sample}.err"
+
+merge_frip_scores:
+  nCPUs: 1                   # 1 thread — bash loop over small text files.
+  memory: 4000               # 4 GB — minimal; operates only on small score files.
+  gres: "localtmp:10G"       # 10 GB temp — output is a small TSV file.
+  name: "merge_frip_scores"  # Fixed name — no sample wildcard; runs once per cohort.
+  output: "snakemake_logs/merge_frip_scores/{rule}.out"
+  error:  "snakemake_logs/merge_frip_scores/{rule}.err"
+
+featureCounts:
+  nCPUs: 16                  # 16 threads — featureCounts parallelises read assignment.
+  memory: 20000              # 32 GB — featureCounts loads all BAMs simultaneously.
+  gres: "localtmp:50G"       # 50 GB temp — featureCounts writes temp count files per BAM.
+  name: "featureCounts"      # Fixed name — no sample wildcard; runs once per cohort.
+  output: "snakemake_logs/featureCounts/{rule}.out"
+  error:  "snakemake_logs/featureCounts/{rule}.err"

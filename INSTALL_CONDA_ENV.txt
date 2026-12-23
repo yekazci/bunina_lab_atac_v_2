@@ -1,0 +1,187 @@
+################################################################
+# HOW TO SET UP THE CONDA ENVIRONMENTS FOR THE ATAC-SEQ PIPELINE #
+################################################################
+
+This document guides you through installing conda (via Miniforge3) and
+creating the required conda environments for the Bunina Lab ATAC-seq pipeline.
+Follow the steps in order. All commands are run in a Linux terminal.
+
+IMPORTANT: This pipeline requires FOUR separate conda environments.
+This is because macs2=2.2.7.1, bowtie2=2.3.4.3, and subread=2.0.3 have
+irreconcilable Python ABI and zlib dependency conflicts with the modern
+tool stack (samtools, deeptools, snakemake) when placed in the same environment.
+Each environment must be created independently as documented below.
+
+========================================
+STEP 1 — CHECK IF CONDA IS ALREADY INSTALLED
+========================================
+Run:
+    conda --version
+
+If you see a version number (e.g. "conda 24.x.x"), conda is already installed.
+Skip to STEP 3.
+
+If you get "command not found", proceed to STEP 2.
+
+========================================
+STEP 2 — INSTALL MINIFORGE3 (conda)
+========================================
+Miniforge3 is a free, open-source conda installer. It uses the conda-forge
+channel by default and does NOT require an Anaconda license.
+
+2a. Download the installer:
+    wget https://github.com/conda-forge/miniforge/releases/latest/download/Miniforge3-Linux-x86_64.sh
+
+2b. Run the installer:
+    bash Miniforge3-Linux-x86_64.sh
+
+2c. Follow the prompts:
+    - Press ENTER to read the license, then type "yes" to accept.
+    - Accept the default install location (~/miniforge3) by pressing ENTER.
+    - When asked "Do you wish to update your shell profile?", type "yes".
+
+2d. Apply the changes to your current terminal:
+    source ~/.bashrc
+
+2e. Verify the installation:
+    conda --version
+
+You should see a version number. Installation is complete.
+
+========================================
+STEP 3 — VERIFY JAVA IS AVAILABLE
+========================================
+The pipeline uses Trimmomatic which requires Java.
+On most HPC systems, Java is pre-installed at the system level.
+
+Run:
+    java -version
+
+You should see output similar to:
+    openjdk version "17.x.x" ...
+
+If you get "command not found", contact your HPC system administrator
+to have Java installed or loaded as a module.
+
+========================================
+STEP 4 — CREATE THE CONDA ENVIRONMENTS
+========================================
+Run all four create commands below. Run each from a fresh login shell,
+NOT from inside a JupyterLab terminal. Replace the base path
+/fast/AG_Bunina/software_2/conda_envs/ with your own preferred location
+if needed — but update the four path variables in modify_this.sh accordingly.
+
+--- ENVIRONMENT 1: atac_env_1 ---
+Contains: snakemake, samtools, deeptools, bedtools, fastqc, trimmomatic.
+This is the primary environment used for most pipeline steps.
+
+    conda create -p /fast/AG_Bunina/software_2/conda_envs/atac_env_1 \
+      -c conda-forge -c bioconda \
+      "samtools=1.19" \
+      "deeptools=3.5.5" \
+      "snakemake=6.15.5" \
+      "fastqc=0.11.9" \
+      "trimmomatic=0.39" \
+      "bedtools=2.31.1"
+
+NOTE: samtools will install as 1.19.2 (patch release). This is expected
+and correct — the patch version does not affect any biological result.
+
+--- ENVIRONMENT 2: atac_env_bt2 ---
+Contains: bowtie2 only.
+Isolated because bowtie2=2.3.4.3 requires an old zlib build that conflicts
+with the modern stack in atac_env_1.
+
+    conda create -p /fast/AG_Bunina/software_2/conda_envs/atac_env_bt2 \
+      -c conda-forge -c bioconda \
+      "bowtie2=2.3.4.3"
+
+--- ENVIRONMENT 3: atac_env_subread ---
+Contains: subread (featureCounts) only.
+Isolated for the same zlib reason as bowtie2.
+
+    conda create -p /fast/AG_Bunina/software_2/conda_envs/atac_env_subread \
+      -c conda-forge -c bioconda \
+      "subread=2.0.3"
+
+--- ENVIRONMENT 4: macs2_env ---
+Contains: macs2 only.
+Isolated because macs2=2.2.7.1 requires old Python ABI incompatible
+with all other tools. If this environment already exists at the path
+below, do NOT recreate it — it is the working environment from the
+previous pipeline version.
+
+    conda create -p /fast/AG_Bunina/software_2/conda_envs/macs2_env \
+      -c conda-forge -c bioconda \
+      "macs2=2.2.7.1"
+
+When prompted "Proceed ([y]/n)?", type "y" and press ENTER for each.
+Each environment may take several minutes to create.
+
+========================================
+STEP 5 — VERIFY THE INSTALLATIONS
+========================================
+Run each block of verification commands after creating the corresponding
+environment. All expected versions must match before proceeding.
+
+--- Verify atac_env_1 ---
+    /fast/AG_Bunina/software_2/conda_envs/atac_env_1/bin/samtools --version | head -1
+    /fast/AG_Bunina/software_2/conda_envs/atac_env_1/bin/bamCoverage --version
+    /fast/AG_Bunina/software_2/conda_envs/atac_env_1/bin/snakemake --version
+    /fast/AG_Bunina/software_2/conda_envs/atac_env_1/bin/fastqc --version
+    /fast/AG_Bunina/software_2/conda_envs/atac_env_1/bin/trimmomatic -version 2>&1
+    /fast/AG_Bunina/software_2/conda_envs/atac_env_1/bin/bedtools --version | head -1
+
+Expected versions:
+    samtools    1.19.x
+    bamCoverage 3.5.5
+    snakemake   6.15.5
+    FastQC      v0.11.9
+    trimmomatic 0.39
+    bedtools    v2.31.1
+
+--- Verify atac_env_bt2 ---
+    /fast/AG_Bunina/software_2/conda_envs/atac_env_bt2/bin/bowtie2 --version | head -1
+
+Expected version:
+    bowtie2-align-s version 2.3.4.3
+
+--- Verify atac_env_subread ---
+    /fast/AG_Bunina/software_2/conda_envs/atac_env_subread/bin/featureCounts -v 2>&1
+
+Expected version:
+    featureCounts v2.0.3
+
+--- Verify macs2_env ---
+    /fast/AG_Bunina/software_2/conda_envs/macs2_env/bin/macs2 --version
+
+Expected version:
+    macs2 2.2.7.1
+
+========================================
+STEP 6 — UPDATE THE PIPELINE CONFIGURATION
+========================================
+Once all environments are created and verified, open modify_this.sh
+in the pipeline folder and update the four conda environment path variables:
+
+    conda_atac_env_1="/your/path/to/conda_envs/atac_env_1"
+    conda_atac_bt2="/your/path/to/conda_envs/atac_env_bt2"
+    conda_atac_subread="/your/path/to/conda_envs/atac_env_subread"
+    conda_macs2_env="/your/path/to/conda_envs/macs2_env"
+
+All tool paths are derived automatically from these four variables.
+You do not need to change anything else for the tools.
+
+========================================
+NOTES
+========================================
+- All four environments only need to be created once and can be shared
+  across multiple pipeline runs and users.
+- Do NOT activate any conda environment before running the pipeline.
+  The pipeline calls all tools via their full absolute paths automatically.
+- The four-environment architecture is required due to irreconcilable
+  dependency conflicts between old and new tool versions. This is
+  documented in the pipeline creation notes.
+- snakemake version 6.15.5 is required. The pipeline is NOT compatible
+  with snakemake 7.x.x — do not upgrade.
+- For questions or issues, contact: yusufenes.kazci@mdc-berlin.de

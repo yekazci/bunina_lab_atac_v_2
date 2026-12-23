@@ -1,0 +1,4 @@
+# test_data/ holds 16 SYMLINKS to FASTQs outside this folder.
+# Git stores a symlink as its target path, so committing them ships
+# broken links and leaks absolute paths.
+test_data/
