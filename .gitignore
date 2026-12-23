@@ -2,3 +2,5 @@
 # Git stores a symlink as its target path, so committing them ships
 # broken links and leaks absolute paths.
 test_data/
+.ipynb_checkpoints/
+README.md.bak_*
