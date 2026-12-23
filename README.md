@@ -30,8 +30,8 @@ It ran, exited zero, and left every duplicate in place, so everything downstream
 on duplicate-inflated libraries. v2 uses `samtools fixmate -m` followed by `markdup`. Across
 24 libraries the fix removed 18 to 31 percent of reads.
 
-In this version, I tried to make any potential bug not to be missed but to crash. So, hopefully, in v2, that
-kind of failure will be visible:
+In this version, I tried to make a bug crash the run rather than slip past unnoticed. Hopefully that
+kind of failure is now visible:
 
 - `RMdup/` keeps the marked BAM beside the deduplicated one, so the call stays auditable
   instead of having to be trusted.
